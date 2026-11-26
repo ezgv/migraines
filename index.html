@@ -127,6 +127,9 @@ p{margin:0 0 8px}
 .tm{width:100%;display:flex;gap:8px;padding:0 8px 8px 0}
 .tm button{flex:1;min-height:44px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:14px}
 .tm button[aria-pressed="true"]{background:var(--sage-soft);color:var(--on-sage);border-color:var(--sage);font-weight:700}
+.crise-head{display:flex;align-items:center;justify-content:space-between;margin-top:14px}
+.crise-head.sep{margin-top:26px;padding-top:12px;border-top:2px solid var(--line)}
+.crise-head h2{margin:0}
 .step{display:flex;align-items:center;gap:4px}
 .step button{width:52px;height:48px;border-radius:12px;background:var(--surface2);font-size:26px;font-weight:700;line-height:1}
 .step output{width:30px;text-align:center;font-size:22px;font-weight:700}
@@ -263,18 +266,19 @@ function h(tag,attrs){
 var KEY='journalMigraines.v1';
 var SIDES={L:'Gauche',R:'Droite',B:'Les deux'};
 var CLS_LABEL={triptan:'Triptan',ains:'Anti-inflammatoire',opio:'Opioïde ou antalgique combiné','':'Autre'};
-var DEFAULT_SYMPTOMS=['Nausées','Vomissements','Raideur de la nuque','Troubles de la concentration','Troubles de la mémoire','Perte du mot juste','Mictions fréquentes','Troubles digestifs','Étourdissements','Phonophobie','Photophobie','Brouillard mental'];
+var DEFAULT_SYMPTOMS=['Nausées','Vomissements','Raideur de la nuque','Troubles de la concentration','Troubles de la mémoire','Perte du mot juste','Mictions fréquentes','Troubles digestifs','Étourdissements','Phonophobie','Photophobie','Brouillard mental',"Douleur à l'oreille","Douleur à l'orbite",'Douleur à la mâchoire'];
 var DEFAULT_MEDS=[['Imigrane 20','triptan'],['Maxalt','triptan'],['Sumatriptan Sun 6 mg','triptan'],['Kétoprofène IV','ains'],['Acupan',''],['Lamaline','opio'],['Imodium',''],['Motilium','']];
 
 function defaults(){
-  return {v:2,
+  return {v:3,
     settings:{menses:true,theme:'auto',lastExport:null},
     meds:DEFAULT_MEDS.map(function(m,i){return {id:'c'+(i+1),name:m[0],cls:m[1]}}),
     fondHist:[{from:'2026-01-27',items:[{id:'f1',name:'Epitomax 150 mg / jour'},{id:'f2',name:'Candésartan 16 mg / jour'}]}],
     symptoms:DEFAULT_SYMPTOMS.map(function(n,i){return {id:'s'+(i+1),name:n}}),
     days:{}};
 }
-function blankEntry(){return {side:'',intensity:0,doses:{},prodrome:[],symptoms:[],notes:'',duration:null,menses:false,fondSkip:[],timing:{}}}
+function blankCrisis(){return {period:'',side:'',intensity:0,duration:null,doses:{},timing:{},prodrome:[]}}
+function blankEntry(){var e=blankCrisis();e.symptoms=[];e.notes='';e.menses=false;e.fondSkip=[];e.extra=[];return e}
 
 function cleanList(arr,withCls){
   var seen={},out=[];
@@ -290,6 +294,26 @@ function cleanList(arr,withCls){
   return out;
 }
 /* normalise et répare des données quelconques (et migre les anciennes versions) */
+var PERIODS=[['matin','Matin'],['apresmidi','Après-midi'],['soir','Soir'],['nuit','Nuit']];
+function normCrisis(c,ver,medIds){
+  var o=blankCrisis();
+  if(!c||typeof c!=='object')return o;
+  o.period=PERIODS.some(function(p){return p[0]===c.period})?c.period:'';
+  o.side=(c.side==='L'||c.side==='R'||c.side==='B')?c.side:'';
+  var it=parseInt(c.intensity,10);if(ver<2)it*=2;
+  o.intensity=(it>=1&&it<=10)?it:0;
+  if(c.doses&&typeof c.doses==='object')Object.keys(c.doses).forEach(function(id){
+    var n=parseInt(c.doses[id],10);
+    if(medIds[id]&&n>0)o.doses[id]=Math.min(4,n);
+  });
+  if(c.timing&&typeof c.timing==='object')Object.keys(c.timing).forEach(function(id){
+    if(o.doses[id]&&(c.timing[id]==='early'||c.timing[id]==='late'))o.timing[id]=c.timing[id];
+  });
+  if(Array.isArray(c.prodrome))o.prodrome=c.prodrome.filter(function(x){return typeof x==='string'&&x.trim()}).map(function(x){return x.trim().slice(0,60)});
+  var du=parseFloat(c.duration);o.duration=(isFinite(du)&&du>0)?Math.min(24,du):null;
+  return o;
+}
+var ADDED_SYMPTOMS={2:['Brouillard mental'],3:["Douleur à l'oreille","Douleur à l'orbite",'Douleur à la mâchoire']};
 function normalize(raw){
   var d=defaults();
   if(!raw||typeof raw!=='object')return d;
@@ -316,7 +340,11 @@ function normalize(raw){
   }
   if(Array.isArray(raw.symptoms)){
     d.symptoms=cleanList(raw.symptoms,false);
-    if(ver<2&&!d.symptoms.some(function(x){return x.name.toLowerCase()==='brouillard mental'}))d.symptoms.push({id:uid(),name:'Brouillard mental'});
+    Object.keys(ADDED_SYMPTOMS).forEach(function(v){
+      if(ver<Number(v))ADDED_SYMPTOMS[v].forEach(function(n){
+        if(!d.symptoms.some(function(x){return x.name.toLowerCase()===n.toLowerCase()}))d.symptoms.push({id:uid(),name:n});
+      });
+    });
   }
   if(Array.isArray(raw.fondHist)){
     var seenF={};
@@ -333,32 +361,34 @@ function normalize(raw){
   Object.keys(rawDays).forEach(function(k){
     if(!DATE_RE.test(k))return;
     var e=rawDays[k];if(!e||typeof e!=='object')return;
-    var o=blankEntry();
-    o.side=(e.side==='L'||e.side==='R'||e.side==='B')?e.side:'';
-    var it=parseInt(e.intensity,10);if(ver<2)it*=2;
-    o.intensity=(it>=1&&it<=10)?it:0;
-    if(e.doses&&typeof e.doses==='object')Object.keys(e.doses).forEach(function(id){
-      var n=parseInt(e.doses[id],10);
-      if(medIds[id]&&n>0)o.doses[id]=Math.min(4,n);
-    });
-    if(e.timing&&typeof e.timing==='object')Object.keys(e.timing).forEach(function(id){
-      if(o.doses[id]&&(e.timing[id]==='early'||e.timing[id]==='late'))o.timing[id]=e.timing[id];
-    });
-    if(Array.isArray(e.prodrome))o.prodrome=e.prodrome.filter(function(x){return typeof x==='string'&&x.trim()}).map(function(x){return x.trim().slice(0,60)});
+    var o=blankEntry(),m=normCrisis(e,ver,medIds);
+    ['period','side','intensity','duration','doses','timing','prodrome'].forEach(function(f){o[f]=m[f]});
+    if(Array.isArray(e.extra))o.extra=e.extra.slice(0,3).map(function(c){return normCrisis(c,ver,medIds)}).filter(partCrisis);
     if(Array.isArray(e.symptoms))o.symptoms=e.symptoms.filter(function(id,i,a){return symIds[id]&&a.indexOf(id)===i});
     if(Array.isArray(e.fondSkip))o.fondSkip=e.fondSkip.filter(function(id,i,a){return fondIds[id]&&a.indexOf(id)===i});
     o.notes=typeof e.notes==='string'?e.notes.slice(0,5000):'';
-    var du=parseFloat(e.duration);o.duration=(isFinite(du)&&du>0)?Math.min(24,du):null;
     o.menses=e.menses===true;
     if(!isEmpty(o))d.days[k]=o;
   });
   return d;
 }
 function doseTotal(e){var t=0;for(var id in e.doses)t+=e.doses[id];return t}
-function isCrisis(e){
-  return !!e&&!!(e.side||e.intensity>0||doseTotal(e)>0||e.prodrome.length||(e.notes&&e.notes.trim())||(e.duration!=null&&e.duration>0));
-}
+function partCrisis(c){return !!(c&&(c.side||c.intensity>0||doseTotal(c)>0||(c.prodrome&&c.prodrome.length)||(c.duration!=null&&c.duration>0)))}
+function parts(e){return [e].concat(e.extra||[])}
+function isCrisis(e){return !!e&&(partCrisis(e)||!!(e.notes&&e.notes.trim())||(e.extra||[]).some(partCrisis))}
 function isEmpty(e){return !isCrisis(e)&&!e.symptoms.length&&!e.menses&&!e.fondSkip.length}
+/* regroupe les crises d'une journée : côté, intensité max, durée totale, prises cumulées */
+function agg(e){
+  var ps=parts(e).filter(partCrisis),sides={},inten=0,dur=0,doses={},total=0;
+  ps.forEach(function(c){
+    if(c.side)sides[c.side]=1;
+    if(c.intensity>inten)inten=c.intensity;
+    if(c.duration>0)dur+=c.duration;
+    Object.keys(c.doses).forEach(function(id){doses[id]=(doses[id]||0)+c.doses[id];total+=c.doses[id]});
+  });
+  var side=(sides.B||(sides.L&&sides.R))?'B':(sides.L?'L':(sides.R?'R':''));
+  return {side:side,intensity:inten,duration:dur>0?dur:null,doses:doses,total:total,n:ps.length,parts:ps};
+}
 
 var S=null,pendingToast=null;
 function load(){
@@ -469,15 +499,16 @@ function renderCalendar(){
 function dayCell(key,d,today){
   var e=S.days[key];
   var crisis=isCrisis(e);
-  var tot=e?doseTotal(e):0;
+  var a=e?agg(e):null;
+  var tot=a?a.total:0;
   var menses=!!(e&&e.menses&&S.settings.menses);
   var label=parseD(key).toLocaleDateString('fr-FR',{day:'numeric',month:'long'});
-  var parts=[];
-  if(crisis)parts.push('crise'+(e.side?' côté '+SIDES[e.side].toLowerCase():''));
-  if(tot)parts.push(tot+(tot>1?' prises':' prise'));
-  if(menses)parts.push('règles');
+  var ps=[];
+  if(crisis)ps.push((a.n>1?a.n+' crises':'crise')+(a.side?' côté '+SIDES[a.side].toLowerCase():''));
+  if(tot)ps.push(tot+(tot>1?' prises':' prise'));
+  if(menses)ps.push('règles');
   var kids=[h('span',{class:'num',text:String(d)})];
-  if(crisis)kids.push(h('span',{class:'dot c-'+(e.side||'N')}));
+  if(crisis)kids.push(h('span',{class:'dot c-'+(a.side||'N')}));
   if(tot){
     var ds=h('span',{class:'dashes'});
     for(var i=0;i<Math.min(tot,8);i++)ds.append(h('span',{class:'dash'}));
@@ -485,30 +516,29 @@ function dayCell(key,d,today){
   }
   if(menses)kids.push(h('span',{class:'mdot'}));
   return h('button',{type:'button',class:'day'+(key===today?' today':''),'data-date':key,
-    'aria-label':label+(parts.length?' : '+parts.join(', '):''),onclick:function(){openSheet(key)}},kids);
+    'aria-label':label+(ps.length?' : '+ps.join(', '):''),onclick:function(){openSheet(key)}},kids);
 }
 
 /* ---------- statistiques du mois ---------- */
 function monthStats(y,m){
   var prefix=y+'-'+pad(m+1)+'-';
-  var r={crisis:0,treat:0,total:0,menses:0,hours:0,skip:0,tim:{early:0,late:0},tper:{},per:{},cls:{triptan:0,ains:0,opio:0},sides:{L:0,R:0,B:0}};
+  var r={crisis:0,nCris:0,treat:0,total:0,menses:0,hours:0,skip:0,tim:{early:0,late:0},tper:{},per:{},cls:{triptan:0,ains:0,opio:0},sides:{L:0,R:0,B:0}};
   Object.keys(S.days).forEach(function(k){
     if(k.indexOf(prefix)!==0)return;
-    var e=S.days[k];
-    if(isCrisis(e)){r.crisis++;if(e.side)r.sides[e.side]++}
-    var t=doseTotal(e);
-    if(t>0){
-      r.treat++;r.total+=t;
+    var e=S.days[k],a=agg(e);
+    if(isCrisis(e)){r.crisis++;r.nCris+=Math.max(1,a.n);if(a.side)r.sides[a.side]++}
+    if(a.total>0){
+      r.treat++;r.total+=a.total;
       var seen={};
-      Object.keys(e.doses).forEach(function(id){
-        r.per[id]=(r.per[id]||0)+e.doses[id];
+      Object.keys(a.doses).forEach(function(id){
+        r.per[id]=(r.per[id]||0)+a.doses[id];
         var med=medById(id);
         if(med&&med.cls&&!seen[med.cls]){seen[med.cls]=1;r.cls[med.cls]++}
       });
     }
+    parts(e).forEach(function(c){Object.keys(c.timing).forEach(function(id){var t=c.timing[id];r.tim[t]++;(r.tper[id]=r.tper[id]||{early:0,late:0})[t]++})});
     if(e.menses)r.menses++;
-    if(e.duration)r.hours+=e.duration;
-    Object.keys(e.timing).forEach(function(id){var t=e.timing[id];r.tim[t]++;(r.tper[id]=r.tper[id]||{early:0,late:0})[t]++});
+    if(a.duration)r.hours+=a.duration;
     if(e.fondSkip.length&&fondItemsFor(k).length)r.skip++;
   });
   return r;
@@ -522,9 +552,9 @@ function episodes(){
     else{cur={startN:n,endN:n,days:[k],hours:0,missing:false,peak:0};eps.push(cur)}
   });
   eps.forEach(function(ep){ep.days.forEach(function(k){
-    var e=S.days[k];
-    if(e.duration)ep.hours+=e.duration;else ep.missing=true;
-    if(e.intensity>ep.peak)ep.peak=e.intensity;
+    var a=agg(S.days[k]);
+    if(a.duration)ep.hours+=a.duration;else ep.missing=true;
+    if(a.intensity>ep.peak)ep.peak=a.intensity;
   })});
   return eps;
 }
@@ -558,6 +588,7 @@ function renderStats(){
     tile(r.total,'prises de crise au total'),
     tile(dom,'côté dominant'+(mx>0&&dom!=='Égalité'?' ('+mx+' j)':'')));
   if(S.settings.menses)tiles.append(tile(r.menses,'jours de règles'));
+  if(r.nCris>r.crisis)tiles.append(tile(r.nCris,'crises au total'));
   if(r.tim.early+r.tim.late>0)tiles.append(tile(r.tim.early,'prises aux premiers signes'),tile(r.tim.late,'prises après attente'));
   if(S.fondHist.length)tiles.append(tile(r.skip,'jours sans traitement de fond'));
   c.append(tiles);
@@ -669,7 +700,7 @@ function section(title){
 }
 function openSheet(key){
   var e=S.days[key];
-  sh={key:key,exists:!!e,draft:e?clone(e):blankEntry(),hadMenses:!!(e&&e.menses),span:1,pending:''};
+  sh={key:key,exists:!!e,draft:e?clone(e):blankEntry(),hadMenses:!!(e&&e.menses),span:1,pending:{}};
   renderSheet();
   $('#sheetLayer').classList.add('open');
   document.body.classList.add('lock');
@@ -681,41 +712,44 @@ function hideSheet(){
   if(!$('#settings').classList.contains('open'))document.body.classList.remove('lock');
   sh=null;
 }
-function renderSheet(focusPending){
-  var d=sh.draft,body=$('#shBody'),st=body.scrollTop;
-  body.textContent='';
-  $('#shTitle').textContent=fmtLong(sh.key);
-  $('#shDel').disabled=!sh.exists;
-
-  body.append(section('Côté de la tête',
-    h('div',{class:'seg'},['L','R','B'].map(function(c){
-      return h('button',{type:'button','data-c':c,'aria-pressed':String(d.side===c),onclick:function(){d.side=d.side===c?'':c;renderSheet()}},SIDES[c]);
+/* champs d'une crise (c = la fiche pour la crise 1, ou une crise supplémentaire) */
+function crisisSections(body,c,idx){
+  var d=sh.draft,multi=d.extra.length>0;
+  if(multi){
+    body.append(h('div',{class:'crise-head'+(idx>0?' sep':'')},h('h2',{text:'Crise '+(idx+1)}),
+      idx>0?h('button',{type:'button',class:'lnk',onclick:function(){d.extra.splice(idx-1,1);renderSheet()}},'Retirer cette crise'):null));
+    body.append(section('Moment (facultatif)',h('div',{class:'chips'},PERIODS.map(function(p){
+      return h('button',{type:'button',class:'chip','aria-pressed':String(c.period===p[0]),onclick:function(){c.period=c.period===p[0]?'':p[0];renderSheet()}},p[1]);
     }))));
-
-  body.append(section('Intensité maximale ce jour-là',
+  }
+  body.append(section('Côté de la tête',
+    h('div',{class:'seg'},['L','R','B'].map(function(k){
+      return h('button',{type:'button','data-c':k,'aria-pressed':String(c.side===k),onclick:function(){c.side=c.side===k?'':k;renderSheet()}},SIDES[k]);
+    }))));
+  body.append(section('Intensité maximale'+(multi?' de cette crise':' ce jour-là'),
     h('div',{class:'seg int'},[1,2,3,4,5,6,7,8,9,10].map(function(n){
-      return h('button',{type:'button','aria-label':'Intensité '+n,'aria-pressed':String(d.intensity===n),onclick:function(){d.intensity=d.intensity===n?0:n;renderSheet()}},String(n));
+      return h('button',{type:'button','aria-label':'Intensité '+n,'aria-pressed':String(c.intensity===n),onclick:function(){c.intensity=c.intensity===n?0:n;renderSheet()}},String(n));
     })),
     h('p',{class:'hint',text:'1 = très légère, 10 = douleur maximale imaginable'})));
-
   var dur=h('input',{type:'text',inputmode:'decimal',autocomplete:'off',placeholder:'0','aria-label':'Durée en heures',
-    value:d.duration==null?'':String(d.duration).replace('.',','),
+    value:c.duration==null?'':String(c.duration).replace('.',','),
     oninput:function(ev){
       var v=ev.target.value.replace(',','.').replace(/[^0-9.]/g,'');
       var n=parseFloat(v);
-      d.duration=(isFinite(n)&&n>0)?Math.min(24,n):null;
+      c.duration=(isFinite(n)&&n>0)?Math.min(24,n):null;
     }});
-  body.append(section('Durée de la douleur ce jour-là',h('div',{class:'dur'},dur,h('span',{text:'heures (24 max)'})),h('p',{class:'hint',text:'Une migraine sur plusieurs jours : notez chaque jour séparément.'})));
+  body.append(section('Durée de la douleur'+(multi?' de cette crise':' ce jour-là'),h('div',{class:'dur'},dur,h('span',{text:'heures (24 max)'})),
+    idx===0&&!multi?h('p',{class:'hint',text:'Une migraine sur plusieurs jours : notez chaque jour séparément.'}):null));
 
   var meds=h('div');
   S.meds.forEach(function(m){
-    var n=d.doses[m.id]||0;
-    var set=function(v){if(v<=0){delete d.doses[m.id];delete d.timing[m.id]}else d.doses[m.id]=v;renderSheet()};
+    var n=c.doses[m.id]||0;
+    var set=function(v){if(v<=0){delete c.doses[m.id];delete c.timing[m.id]}else c.doses[m.id]=v;renderSheet()};
     var tm=null;
     if(n>0){
       tm=h('div',{class:'tm',role:'group','aria-label':'Moment de la première prise de '+m.name},[['early','Aux premiers signes'],['late','Après avoir attendu']].map(function(o){
-        return h('button',{type:'button','aria-pressed':String(d.timing[m.id]===o[0]),onclick:function(){
-          if(d.timing[m.id]===o[0])delete d.timing[m.id];else d.timing[m.id]=o[0];renderSheet();
+        return h('button',{type:'button','aria-pressed':String(c.timing[m.id]===o[0]),onclick:function(){
+          if(c.timing[m.id]===o[0])delete c.timing[m.id];else c.timing[m.id]=o[0];renderSheet();
         }},o[1]);
       }));
     }
@@ -729,6 +763,26 @@ function renderSheet(focusPending){
   });
   if(!S.meds.length)meds.append(h('p',{class:'muted',text:'Aucun médicament : ajoutez-en dans les réglages.'}));
   body.append(section('Traitement de crise (0 à 4 prises)',meds));
+
+  var pr=h('div',{class:'chips'},c.prodrome.map(function(p,i){
+    return h('button',{type:'button',class:'chip rm','aria-label':'Retirer '+p,onclick:function(){c.prodrome.splice(i,1);renderSheet()}},p);
+  }));
+  var pid='prodIn'+(idx||'');
+  var pin=h('input',{type:'text',id:pid,placeholder:'ex. fatigue, bâillements',autocomplete:'off',maxlength:'60','aria-label':'Nouveau prodrome',value:sh.pending[idx]||'',
+    oninput:function(ev){sh.pending[idx]=ev.target.value},
+    onkeydown:function(ev){if(ev.key==='Enter'){ev.preventDefault();addProdrome(c,idx)}}});
+  body.append(section('Prodrome',pr,h('div',{class:'addrow'},pin,h('button',{type:'button',class:'btn',onclick:function(){addProdrome(c,idx)}},'Ajouter'))));
+}
+function renderSheet(focusId,scrollNew){
+  var d=sh.draft,body=$('#shBody'),st=body.scrollTop;
+  body.textContent='';
+  $('#shTitle').textContent=fmtLong(sh.key);
+  $('#shDel').disabled=!sh.exists;
+
+  crisisSections(body,d,0);
+  d.extra.forEach(function(c,i){crisisSections(body,c,i+1)});
+  if(d.extra.length<3)body.append(h('div',{class:'sec'},h('button',{type:'button',class:'btn block',id:'addCrise',onclick:function(){d.extra.push(blankCrisis());renderSheet(null,true)}},'+ Ajouter une crise le même jour')));
+
   var fi=fondItemsFor(sh.key);
   if(fi.length){
     var fl=h('div');
@@ -757,14 +811,6 @@ function renderSheet(focusPending){
     body.append(section.apply(null,['Règles'].concat(kids)));
   }
 
-  var pr=h('div',{class:'chips'},d.prodrome.map(function(p,i){
-    return h('button',{type:'button',class:'chip rm','aria-label':'Retirer '+p,onclick:function(){d.prodrome.splice(i,1);renderSheet()}},p);
-  }));
-  var pin=h('input',{type:'text',id:'prodIn',placeholder:'ex. fatigue, bâillements',autocomplete:'off',maxlength:'60','aria-label':'Nouveau prodrome',value:sh.pending,
-    oninput:function(ev){sh.pending=ev.target.value},
-    onkeydown:function(ev){if(ev.key==='Enter'){ev.preventDefault();addProdrome()}}});
-  body.append(section('Prodrome',pr,h('div',{class:'addrow'},pin,h('button',{type:'button',class:'btn',onclick:addProdrome},'Ajouter'))));
-
   var sy=h('div',{class:'chips'},S.symptoms.map(function(s){
     var on=d.symptoms.indexOf(s.id)>=0;
     return h('button',{type:'button',class:'chip','aria-pressed':String(on),onclick:function(){
@@ -776,22 +822,25 @@ function renderSheet(focusPending){
 
   body.append(section('Notes',h('textarea',{rows:'3',placeholder:'Déclencheur, contexte…','aria-label':'Notes',oninput:function(ev){d.notes=ev.target.value},text:d.notes})));
   body.scrollTop=st;
-  if(focusPending){var p=$('#prodIn');if(p)p.focus()}
+  if(scrollNew){var hs=body.querySelectorAll('.crise-head');if(hs.length)hs[hs.length-1].scrollIntoView({block:'start'})}
+  if(focusId){var p=document.getElementById(focusId);if(p)p.focus()}
 }
-function addProdrome(){
-  var v=(sh.pending||'').trim();
+function addProdrome(c,idx){
+  var v=(sh.pending[idx]||'').trim();
   if(!v)return;
   var low=v.toLowerCase();
-  if(!sh.draft.prodrome.some(function(x){return x.toLowerCase()===low}))sh.draft.prodrome.push(v.slice(0,60));
-  sh.pending='';
-  renderSheet(true);
+  if(!c.prodrome.some(function(x){return x.toLowerCase()===low}))c.prodrome.push(v.slice(0,60));
+  sh.pending[idx]='';
+  renderSheet('prodIn'+(idx||''));
 }
 function saveSheet(){
   var d=sh.draft,key=sh.key;
-  if(sh.pending&&sh.pending.trim()){
-    var v=sh.pending.trim(),low=v.toLowerCase();
-    if(!d.prodrome.some(function(x){return x.toLowerCase()===low}))d.prodrome.push(v.slice(0,60));
-  }
+  var flush=function(c,idx){
+    var v=(sh.pending[idx]||'').trim();
+    if(v){var low=v.toLowerCase();if(!c.prodrome.some(function(x){return x.toLowerCase()===low}))c.prodrome.push(v.slice(0,60))}
+  };
+  flush(d,0);d.extra.forEach(function(c,i){flush(c,i+1)});
+  d.extra=d.extra.filter(partCrisis);
   d.notes=(d.notes||'').trim();
   if(isEmpty(d))delete S.days[key];else S.days[key]=d;
   var added=0;
@@ -975,7 +1024,7 @@ function editFond(){
 function deleteItem(type,id){
   if(type==='med'){
     S.meds=S.meds.filter(function(m){return m.id!==id});
-    Object.keys(S.days).forEach(function(k){delete S.days[k].doses[id];delete S.days[k].timing[id]});
+    Object.keys(S.days).forEach(function(k){parts(S.days[k]).forEach(function(c){delete c.doses[id];delete c.timing[id]})});
   }else{
     S.symptoms=S.symptoms.filter(function(m){return m.id!==id});
     Object.keys(S.days).forEach(function(k){S.days[k].symptoms=S.days[k].symptoms.filter(function(x){return x!==id})});
@@ -994,21 +1043,32 @@ function buildCSV(){
   var fondCols=[],seen={};
   S.fondHist.forEach(function(v){v.items.forEach(function(i){if(seen[i.id])seen[i.id].name=i.name;else{seen[i.id]={id:i.id,name:i.name};fondCols.push(seen[i.id])}})});
   var T=function(v){return csvCell(v,true)},P=function(v){return csvCell(v,false)};
-  var cols=['Date','Règles','Côté','Intensité max (/10)'].concat(S.meds.map(function(m){return m.name}),fondCols.map(function(f){return 'Fond : '+f.name}),['Moment de prise','Prodrome','Symptômes associés','Durée (h)','Notes']);
+  var cols=['Date','Règles','Côté','Intensité max (/10)'].concat(S.meds.map(function(m){return m.name}),fondCols.map(function(f){return 'Fond : '+f.name}),['Moment de prise','Nb de crises','Détail des crises','Prodrome','Symptômes associés','Durée (h)','Notes']);
   var lines=[cols.map(T).join(';')];
   var symName={};S.symptoms.forEach(function(s){symName[s.id]=s.name});
+  var perLab={};PERIODS.forEach(function(p){perLab[p[0]]=p[1].toLowerCase()});
   Object.keys(S.days).sort().forEach(function(k){
-    var e=S.days[k];
+    var e=S.days[k],a=agg(e);
     var applicable={};fondItemsFor(k).forEach(function(i){applicable[i.id]=1});
-    var row=[P(k),P(e.menses?'oui':''),P(e.side?SIDES[e.side]:''),P(e.intensity||'')];
-    S.meds.forEach(function(m){row.push(P(e.doses[m.id]||''))});
+    var row=[P(k),P(e.menses?'oui':''),P(a.side?SIDES[a.side]:''),P(a.intensity||'')];
+    S.meds.forEach(function(m){row.push(P(a.doses[m.id]||''))});
     fondCols.forEach(function(f){row.push(P(applicable[f.id]?(e.fondSkip.indexOf(f.id)>=0?'non':'oui'):''))});
-    row.push(T(S.meds.filter(function(m){return e.timing[m.id]}).map(function(m){return m.name+' : '+(e.timing[m.id]==='early'?'tôt':'après attente')}).join(' | ')));
-    row.push(T(e.prodrome.join(' | ')),T(e.symptoms.map(function(id){return symName[id]}).filter(Boolean).join(' | ')),
-      P(e.duration!=null?String(e.duration).replace('.',','):''),T(e.notes||''));
+    var tim=[];
+    a.parts.forEach(function(c,i){S.meds.forEach(function(m){if(c.timing[m.id])tim.push((a.n>1?'crise '+(i+1)+' ':'')+m.name+' : '+(c.timing[m.id]==='early'?'tôt':'après attente'))})});
+    var detail=a.n>1?a.parts.map(function(c,i){
+      var bits=[];
+      if(c.side)bits.push(SIDES[c.side]);
+      if(c.intensity)bits.push(c.intensity+'/10');
+      if(c.duration)bits.push(String(c.duration).replace('.',',')+' h');
+      return (c.period?perLab[c.period]:'crise '+(i+1))+' : '+bits.join(', ');
+    }).join(' | '):'';
+    var pro=[];a.parts.forEach(function(c){c.prodrome.forEach(function(x){if(pro.indexOf(x)<0)pro.push(x)})});
+    row.push(T(tim.join(' | ')),P(isCrisis(e)?Math.max(1,a.n):''),T(detail),T(pro.join(' | ')),
+      T(e.symptoms.map(function(id){return symName[id]}).filter(Boolean).join(' | ')),
+      P(a.duration!=null?String(a.duration).replace('.',','):''),T(e.notes||''));
     lines.push(row.join(';'));
   });
-  return '\uFEFF'+lines.join('\r\n')+'\r\n';
+  return '﻿'+lines.join('\r\n')+'\r\n';
 }
 function deliver(name,mime,text){
   var blob=new Blob([text],{type:mime});
