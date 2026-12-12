@@ -1319,12 +1319,12 @@ function buildReport(){
   }
 
   root.append(h('h2',{text:'Médicaments de crise par type'}));
-  root.append(tbl(['Type','Jours de prise','Mois le plus chargé','Alerte','Situation'],['triptan','opio','ains'].map(function(c){
+  root.append(tbl(['Type',['Jours de',h('br'),'prise'],['Mois',h('br'),'maximal'],'Alerte','Situation'],['triptan','opio','ains'].map(function(c){
     var x=r.cls[c];
-    return [CLS_LABEL[c],x.total+' j',x.total>0&&x.worst?x.worst.n+' j ('+monthShort(x.worst.key)+')':'—','> '+THRESH[c]+' j / mois',
+    return [CLS_LABEL[c],x.total+' j',x.total>0&&x.worst?x.worst.n+' j ('+monthShort(x.worst.key)+')':'—',h('span',{style:'white-space:nowrap',text:'> '+THRESH[c]+' j'}),
       x.over.length?h('span',{class:'flag',text:'Seuil dépassé : '+x.over.map(function(o){return monthShort(o.key)+' ('+o.n+' j)'}).join(', ')}):'Sous le seuil'];
   }),[1]));
-  root.append(h('p',{class:'note',text:'Comptage par mois civil. Au-delà de ces seuils, risque de céphalées par abus médicamenteux.'}));
+  root.append(h('p',{class:'note',text:'Comptage par mois civil. Mois maximal : mois avec le plus de jours de prise. Alerte : nombre de jours de prise par mois au-delà duquel il existe un risque de céphalées par abus médicamenteux.'}));
 
   var medIds=S.meds.filter(function(m){return r.perMed[m.id]});
   if(medIds.length){
