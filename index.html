@@ -163,6 +163,19 @@ p{margin:0 0 8px}
 .dlg label{display:block;font-weight:600;margin:10px 0 6px;font-size:15px}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--accent);color:var(--on-accent);padding:12px 18px;border-radius:24px;font-size:15px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:60;max-width:90vw;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+.dates{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.dates label{min-width:0}
+.dates input{min-width:0;width:100%;max-width:100%}
+.dates span{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+.rp-actions{margin-top:12px}
+@media print{
+  html,body{background:#fff!important;height:auto!important;overflow:visible!important}
+  body>*{display:none!important}
+  body>#report{display:block!important;position:static!important;transform:none!important;visibility:visible!important;overflow:visible!important;background:#fff!important}
+  #report .in{padding:0!important;max-width:none!important}
+  .noprint{display:none!important}
+  @page{size:A4;margin:12mm}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -187,6 +200,10 @@ p{margin:0 0 8px}
 
   <section class="card" id="statsCard" aria-label="Statistiques du mois"></section>
   <section class="card" id="cycleCard" aria-label="Lien avec les règles" hidden></section>
+  <section class="card" aria-label="Rapport">
+    <button type="button" class="btn primary block" id="btnReport">Rapport pour le médecin</button>
+    <p class="hint" style="margin:0">Synthèse sur la période de votre choix, à enregistrer en PDF ou à imprimer.</p>
+  </section>
 
   <p class="foot">Pensez à exporter régulièrement une sauvegarde (Réglages, Données).</p>
   <p class="foot">Outil de suivi personnel, ne remplace pas un avis médical</p>
@@ -217,6 +234,18 @@ p{margin:0 0 8px}
       <h1>Réglages</h1>
     </div>
     <div id="stBody"></div>
+  </div>
+</div>
+
+<!-- rapport pour le médecin -->
+<div class="page" id="report" role="dialog" aria-modal="true" aria-label="Rapport pour le médecin">
+  <div class="in">
+    <div class="pg-head noprint">
+      <button class="icon-btn" id="rpBack" aria-label="Retour"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1>Rapport pour le médecin</h1>
+    </div>
+    <div id="rpCtl" class="noprint"></div>
+    <div id="rpBody"></div>
   </div>
 </div>
 
@@ -615,21 +644,23 @@ function renderStats(){
 function tile(v,l){return h('div',{class:'tile'},h('b',{text:String(v)}),h('span',{text:l}))}
 
 /* ---------- lien avec les règles ---------- */
-function cycleInfo(){
+function cycleInfo(fn,en){
   var keys=Object.keys(S.days).filter(function(k){return S.days[k].menses}).sort();
-  var starts=[],prev=null;
-  keys.forEach(function(k){var n=dnum(k);if(prev===null||n-prev>10)starts.push(n);prev=n});
+  var all=[],prev=null;
+  keys.forEach(function(k){var n=dnum(k);if(prev===null||n-prev>10)all.push(n);prev=n});
+  var starts=(fn==null)?all:all.filter(function(x){return x>=fn&&x<=en});
   var today=dnum(todayStr());
   var crisisAt=function(n){var e=S.days[dstr(n)];return !!e&&isCrisis(e)};
   var o={starts:starts,n:starts.length,withMig:0,wHit:0,wTot:0,rHit:0,rTot:0,avg:null};
-  starts.forEach(function(s,i){
+  starts.forEach(function(s){
     var any=false;
     for(var n=s-2;n<=s+2;n++){
       if(crisisAt(n))any=true;
       if(n<=today){o.wTot++;if(crisisAt(n))o.wHit++}
     }
     if(any)o.withMig++;
-    var end=i+1<starts.length?starts[i+1]-3:today;
+    var idx=all.indexOf(s);
+    var end=idx+1<all.length?all[idx+1]-3:today;
     for(var q=s+3;q<=Math.min(end,today);q++){o.rTot++;if(crisisAt(q))o.rHit++}
   });
   if(starts.length>1){
@@ -1070,10 +1101,10 @@ function buildCSV(){
   });
   return '﻿'+lines.join('\r\n')+'\r\n';
 }
-function deliver(name,mime,text){
+function deliver(name,mime,text,noMark){
   var blob=new Blob([text],{type:mime});
   var done=function(how){
-    S.settings.lastExport=todayStr();save();
+    if(!noMark){S.settings.lastExport=todayStr();save()}
     toast(how==='share'?'Fichier partagé':'Fichier téléchargé');
     if($('#settings').classList.contains('open'))renderSettings();
   };
@@ -1119,6 +1150,302 @@ $('#fileIn').addEventListener('change',function(ev){
   rd.readAsText(f);
 });
 
+/* ---------- rapport pour le médecin ---------- */
+var THRESH={triptan:10,opio:10,ains:15};
+var REP_CSS=[
+'.rp{background:#fff;color:#1b2430;border-radius:12px;padding:16px;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;box-shadow:0 2px 10px rgba(45,61,82,.12);max-width:900px;margin:0 auto}',
+'.rp *{box-sizing:border-box}',
+'.rp h1{font-size:20px;margin:0 0 2px;font-weight:700;color:#1b2430}',
+'.rp h2{font-size:15px;margin:18px 0 6px;padding-bottom:3px;border-bottom:1.5px solid #8EA48B;color:#2D3D52;font-weight:700;break-after:avoid}',
+'.rp p{margin:0 0 6px}',
+'.rp .sub{color:#5b6572;font-size:13px;margin:0 0 2px}',
+'.rp .note{color:#5b6572;font-size:12px;margin-top:6px}',
+'.rp .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}',
+'.rp .tile{background:#f2f4f7;border-radius:8px;padding:8px 10px;break-inside:avoid}',
+'.rp .tile b{display:block;font-size:20px;line-height:1.2;font-weight:700}',
+'.rp .tile span{font-size:12px;color:#5b6572}',
+'.rp .tblw{overflow-x:auto}',
+'.rp table{width:100%;border-collapse:collapse;font-size:13px}',
+'.rp th,.rp td{text-align:left;padding:4px 6px;border-bottom:1px solid #e3e6ea;vertical-align:top}',
+'.rp th{color:#5b6572;font-weight:600;font-size:12px}',
+'.rp .n{text-align:right;white-space:nowrap}',
+'.rp tr{break-inside:avoid}',
+'.rp .ann table{font-size:12px}',
+'.rp .stack{display:flex;height:12px;border-radius:3px;overflow:hidden;gap:2px;margin-top:4px}',
+'.rp .leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#5b6572;margin-top:6px}',
+'.rp .leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}',
+'.rp .tags{display:flex;flex-wrap:wrap;gap:6px;font-size:12px}',
+'.rp .tags span{background:#f2f4f7;border-radius:12px;padding:3px 10px}',
+'.rp .flag{font-weight:700}',
+'.rp .foot{margin-top:18px;padding-top:8px;border-top:1px solid #d9dde3;font-size:12px;color:#5b6572}',
+'.rp .pb{break-before:page}',
+'@media (max-width:560px){.rp th,.rp td{padding:4px 3px;font-size:12px}.rp th{font-size:11px}}',
+'@media (min-width:640px){.rp .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}',
+'@media print{.rp{box-shadow:none;border-radius:0;padding:0;max-width:none}.rp .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.rp .tblw{overflow:visible}}'
+].join('\n');
+var rep={from:'',to:'',annex:true};
+
+function monthsBack(n){
+  var t=new Date(),y=t.getFullYear(),m=t.getMonth()-n,dim=new Date(y,m+1,0).getDate();
+  var d=new Date(y,m,Math.min(t.getDate(),dim),12);
+  d.setDate(d.getDate()+1);
+  return ymd(d);
+}
+function fmtNum(x){return (Math.round(x*10)/10).toString().replace('.',',')}
+function monthShort(key){var q=key.split('-');return new Date(+q[0],+q[1]-1,1).toLocaleDateString('fr-FR',{month:'short',year:'numeric'})}
+function monthLabel(key){var q=key.split('-');return cap(new Date(+q[0],+q[1]-1,1).toLocaleDateString('fr-FR',{month:'long',year:'numeric'}))}
+
+function reportData(from,to){
+  var today=todayStr(),end=to>today?today:to;
+  var fn=dnum(from),en=dnum(end);
+  var r={from:from,to:to,end:end,N:Math.max(0,en-fn+1),crisisDays:0,nCris:0,hours:0,intSum:0,intN:0,peak:0,treatDays:0,doses:0,
+    months:[],perMed:{},sides:{L:0,R:0,B:0},sym:{},pro:{},eps:[],list:[],fondApplicable:0,fondSkips:[],fondVersions:[],cls:{},cyc:null};
+  if(r.N<=0)return r;
+  var mo={},y=+from.slice(0,4),m=+from.slice(5,7)-1,ey=+end.slice(0,4),em=+end.slice(5,7)-1;
+  while(y<ey||(y===ey&&m<=em)){
+    var mk=y+'-'+pad(m+1);
+    mo[mk]={key:mk,days:0,intSum:0,intN:0,hours:0,doses:0,cls:{triptan:0,ains:0,opio:0}};
+    r.months.push(mo[mk]);
+    m++;if(m>11){m=0;y++}
+  }
+  var crisisKeys=[];
+  Object.keys(S.days).filter(function(k){return k>=from&&k<=end}).sort().forEach(function(k){
+    var e=S.days[k];
+    e.symptoms.forEach(function(id){r.sym[id]=(r.sym[id]||0)+1});
+    if(!isCrisis(e))return;
+    var a=agg(e),M=mo[k.slice(0,7)];
+    crisisKeys.push(k);r.list.push({k:k,e:e,a:a});
+    r.crisisDays++;M.days++;r.nCris+=Math.max(1,a.n);
+    if(a.intensity>0){r.intSum+=a.intensity;r.intN++;M.intSum+=a.intensity;M.intN++;if(a.intensity>r.peak)r.peak=a.intensity}
+    if(a.duration){r.hours+=a.duration;M.hours+=a.duration}
+    if(a.side)r.sides[a.side]++;
+    if(a.total>0){
+      r.treatDays++;r.doses+=a.total;M.doses+=a.total;
+      var seen={};
+      Object.keys(a.doses).forEach(function(id){
+        var pm=r.perMed[id]||(r.perMed[id]={doses:0,days:0,early:0,late:0});
+        pm.doses+=a.doses[id];pm.days++;
+        var med=medById(id);
+        if(med&&med.cls&&!seen[med.cls]){seen[med.cls]=1;M.cls[med.cls]++}
+      });
+    }
+    var pseen={};
+    a.parts.forEach(function(c){
+      Object.keys(c.timing).forEach(function(id){var pm=r.perMed[id];if(pm)pm[c.timing[id]]++});
+      c.prodrome.forEach(function(x){var lk=x.toLowerCase();if(!pseen[lk]){pseen[lk]=1;var o=r.pro[lk]||(r.pro[lk]={name:x,n:0});o.n++}});
+    });
+  });
+  var cur=null;
+  crisisKeys.forEach(function(k){
+    var n=dnum(k),a=agg(S.days[k]);
+    if(!cur||n!==cur.endN+1){cur={startN:n,endN:n,days:0,hours:0,peak:0};r.eps.push(cur)}
+    cur.endN=n;cur.days++;
+    if(a.duration)cur.hours+=a.duration;
+    if(a.intensity>cur.peak)cur.peak=a.intensity;
+  });
+  ['triptan','opio','ains'].forEach(function(c){
+    var tot=0,worst=null,over=[];
+    r.months.forEach(function(M){
+      var n=M.cls[c];tot+=n;
+      if(!worst||n>worst.n)worst={n:n,key:M.key};
+      if(n>THRESH[c])over.push({key:M.key,n:n});
+    });
+    r.cls[c]={total:tot,worst:worst,over:over};
+  });
+  for(var q=fn;q<=en;q++){
+    var k=dstr(q),items=fondItemsFor(k);
+    if(!items.length)continue;
+    r.fondApplicable++;
+    var e=S.days[k];
+    if(e&&e.fondSkip.length){
+      var names=items.filter(function(i){return e.fondSkip.indexOf(i.id)>=0}).map(function(i){return i.name});
+      if(names.length)r.fondSkips.push({k:k,names:names});
+    }
+  }
+  var vs=S.fondHist.filter(function(v){return v.from<=end});
+  vs.forEach(function(v,i){var nx=vs[i+1];if(!nx||nx.from>from)r.fondVersions.push(v)});
+  if(S.settings.menses)r.cyc=cycleInfo(fn,en);
+  return r;
+}
+
+function tl(b,sp){return h('div',{class:'tile'},h('b',{text:b}),h('span',{text:sp}))}
+function tbl(head,rows,nums){
+  nums=nums||[];
+  var isN=function(i){return nums.indexOf(i)>=0?'n':null};
+  return h('div',{class:'tblw'},h('table',null,
+    h('thead',null,h('tr',null,head.map(function(c,i){return h('th',{class:isN(i)},c)}))),
+    h('tbody',null,rows.map(function(row){return h('tr',null,row.map(function(c,i){return h('td',{class:isN(i)},c)}))}))));
+}
+function topList(map,nameOf,max){
+  return Object.keys(map).map(function(k){return {name:nameOf(k),n:typeof map[k]==='number'?map[k]:map[k].n}})
+    .filter(function(x){return x.name}).sort(function(a,b){return b.n-a.n||(a.name<b.name?-1:1)}).slice(0,max);
+}
+
+function buildReport(){
+  var r=reportData(rep.from,rep.to);
+  var root=h('div',{class:'rp'});
+  root.append(h('h1',{text:'Journal des migraines'}),
+    h('p',{class:'sub',text:'Période du '+fmtShort(rep.from)+' au '+fmtShort(rep.to)+(r.end<rep.to?' (jours à venir non comptés)':'')+(r.N>0?' : '+r.N+' jours':'')}),
+    h('p',{class:'sub',text:'Édité le '+fmtShort(todayStr())+'. Données saisies personnellement dans le journal.'}));
+  if(r.N<=0){root.append(h('p',{text:'Aucun jour à analyser : la période est dans le futur.'}));return root}
+
+  root.append(h('h2',{text:'Synthèse'}));
+  var longEp=r.eps.filter(function(x){return x.days>2}).length;
+  var tiles=h('div',{class:'tiles'},
+    tl(String(r.crisisDays),'jours de crise sur '+r.N+' ('+Math.round(100*r.crisisDays/r.N)+' %)'),
+    tl(String(r.eps.length),r.eps.length>1?'épisodes'+(longEp?', dont '+longEp+' de plus de 2 jours':''):'épisode'),
+    tl(r.hours>0?fmtH(r.hours):'—','de douleur notées'),
+    r.intN>0?tl(fmtNum(r.intSum/r.intN)+' / 10','intensité moyenne, pic '+r.peak+' / 10'+(r.intN<r.crisisDays?' ('+r.intN+' jours renseignés)':'')):tl('—','intensité non renseignée'),
+    tl(String(r.doses),'prises de crise, sur '+r.treatDays+(r.treatDays>1?' jours':' jour')));
+  if(r.nCris>r.crisisDays)tiles.append(tl(String(r.nCris),'crises au total (plusieurs certains jours)'));
+  root.append(tiles);
+
+  root.append(h('h2',{text:'Mois par mois'}));
+  var mrows=r.months.map(function(M){return [monthShort(M.key),String(M.days),M.intN?fmtNum(M.intSum/M.intN):'—',M.hours>0?fmtH(M.hours):'—',String(M.doses)]});
+  mrows.push(['Total',String(r.crisisDays),r.intN?fmtNum(r.intSum/r.intN):'—',r.hours>0?fmtH(r.hours):'—',String(r.doses)]);
+  root.append(tbl(['Mois','Jours','Int. moy.','Douleur','Prises'],mrows,[1,2,3,4]));
+  root.append(h('p',{class:'note',text:'Jours : jours de crise. Int. moy. : intensité moyenne sur 10. Prises : prises de médicaments de crise.'}));
+
+  if(r.eps.length){
+    root.append(h('h2',{text:'Épisodes'}));
+    var shown=r.eps.slice(0,20);
+    root.append(tbl(['Dates','Durée','Douleur','Pic'],shown.map(function(x){
+      return [x.days>1?fmtShort(dstr(x.startN))+' → '+fmtShort(dstr(x.endN)):fmtShort(dstr(x.startN)),x.days+(x.days>1?' jours':' jour'),x.hours>0?fmtH(x.hours):'—',x.peak>0?x.peak+' / 10':'—']
+    }),[1,2,3]));
+    if(r.eps.length>shown.length)root.append(h('p',{class:'note',text:'… et '+(r.eps.length-shown.length)+' autres épisodes (voir la liste jour par jour).'}));
+    root.append(h('p',{class:'note',text:'Des jours de crise consécutifs forment un seul épisode.'}));
+  }
+
+  root.append(h('h2',{text:'Médicaments de crise par type'}));
+  root.append(tbl(['Type','Jours de prise','Mois le plus chargé','Alerte','Situation'],['triptan','opio','ains'].map(function(c){
+    var x=r.cls[c];
+    return [CLS_LABEL[c],x.total+' j',x.total>0&&x.worst?x.worst.n+' j ('+monthShort(x.worst.key)+')':'—','> '+THRESH[c]+' j / mois',
+      x.over.length?h('span',{class:'flag',text:'Seuil dépassé : '+x.over.map(function(o){return monthShort(o.key)+' ('+o.n+' j)'}).join(', ')}):'Sous le seuil'];
+  }),[1]));
+  root.append(h('p',{class:'note',text:'Comptage par mois civil. Au-delà de ces seuils, risque de céphalées par abus médicamenteux.'}));
+
+  var medIds=S.meds.filter(function(m){return r.perMed[m.id]});
+  if(medIds.length){
+    root.append(h('h2',{text:'Prises par médicament'}));
+    root.append(tbl(['Médicament','Type','Prises','Jours','Aux 1ers signes','Après attente'],medIds.map(function(m){
+      var x=r.perMed[m.id];return [m.name,CLS_LABEL[m.cls||''],String(x.doses),String(x.days),String(x.early),String(x.late)];
+    }),[2,3,4,5]));
+    root.append(h('p',{class:'note',text:'Moment de prise : première prise du médicament dans la crise, quand il est renseigné.'}));
+  }
+
+  root.append(h('h2',{text:'Côté et symptômes'}));
+  var sd=r.sides,unk=r.crisisDays-sd.L-sd.R-sd.B;
+  if(r.crisisDays>0){
+    var seg=[['Gauche',sd.L,'#257de0'],['Droite',sd.R,'#f47230'],['Les deux',sd.B,'#6a4ce2'],['Non précisé',unk,'#8A9099']].filter(function(x){return x[1]>0});
+    root.append(h('div',{class:'stack','aria-hidden':'true'},seg.map(function(x){return h('div',{style:'flex:'+x[1]+';background:'+x[2]})})));
+    root.append(h('div',{class:'leg'},seg.map(function(x){return h('span',null,h('i',{style:'background:'+x[2]}),x[0]+' '+x[1]+(x[1]>1?' jours':' jour'))})));
+  }else root.append(h('p',{text:'Aucune crise sur la période.'}));
+  var symName={};S.symptoms.forEach(function(x){symName[x.id]=x.name});
+  var sy=topList(r.sym,function(id){return symName[id]},8);
+  if(sy.length){
+    root.append(h('p',{class:'sub',style:'margin-top:10px',text:'Symptômes associés les plus fréquents (jours où ils sont notés)'}));
+    root.append(h('div',{class:'tags'},sy.map(function(x){return h('span',{text:x.name+' '+x.n+' j'})})));
+  }
+  var pr=topList(r.pro,function(k){return r.pro[k].name},6);
+  if(pr.length){
+    root.append(h('p',{class:'sub',style:'margin-top:10px',text:'Prodromes notés'}));
+    root.append(h('div',{class:'tags'},pr.map(function(x){return h('span',{text:x.name+' '+x.n+' j'})})));
+  }
+
+  if(r.cyc){
+    var o=r.cyc;
+    root.append(h('h2',{text:'Lien avec les règles'}));
+    if(!o.n)root.append(h('p',{text:'Aucun début de règles noté sur la période.'}));
+    else{
+      root.append(h('p',{text:o.n+(o.n>1?' cycles notés':' cycle noté')+' sur la période, durée moyenne '+(o.avg==null?'non calculable (un seul cycle)':fmtNum(o.avg)+' jours')+'.'}));
+      root.append(h('p',{text:'Migraine entre J-2 et J+3 (J1 = premier jour des règles) dans '+o.withMig+' cycle'+(o.withMig>1?'s':'')+' sur '+o.n+'.'}));
+      root.append(h('p',{text:'Jours de migraine : '+pct(o.wHit,o.wTot)+' autour des règles, '+pct(o.rHit,o.rTot)+' dans le reste du cycle.'}));
+      var msg;
+      if(o.n<3)msg='Moins de trois cycles notés : comparaison peu fiable.';
+      else if(o.withMig/o.n>=2/3)msg='Au moins 2 cycles sur 3 avec une migraine entre J-2 et J+3.';
+      else msg='Pas de lien net pour l\'instant.';
+      root.append(h('p',{text:msg}));
+    }
+    root.append(h('p',{class:'note',text:'Repère indicatif, pas un diagnostic.'}));
+  }
+
+  root.append(h('h2',{text:'Traitement de fond'}));
+  if(!r.fondApplicable)root.append(h('p',{text:'Aucun traitement de fond enregistré sur la période.'}));
+  else{
+    r.fondVersions.forEach(function(v){
+      root.append(h('p',{text:(v.from<=rep.from?'Au début de la période':'Depuis le '+fmtShort(v.from))+' : '+(v.items.length?v.items.map(function(i){return i.name}).join(', '):'aucun traitement de fond')+'.'}));
+    });
+    root.append(h('p',{text:r.fondSkips.length?'Prise non notée sur '+r.fondSkips.length+(r.fondSkips.length>1?' jours':' jour')+' sur '+r.fondApplicable+' : '+r.fondSkips.slice(0,12).map(function(x){return ddmm(dnum(x.k))+' ('+x.names.join(', ')+')'}).join(' ; ')+(r.fondSkips.length>12?' …':'')+'.':'Considéré comme pris chaque jour, aucun oubli noté.'}));
+  }
+
+  root.append(h('p',{class:'note',style:'margin-top:14px',text:'Lecture : les jours sans fiche sont comptés comme des jours sans crise. L\'intensité est le maximum noté chaque jour de crise, de 1 à 10, et la moyenne porte sur les jours où elle est renseignée. Une journée avec plusieurs crises compte pour un seul jour de crise (durées additionnées, intensité la plus forte).'}));
+
+  if(rep.annex&&r.list.length){
+    var ann=h('div',{class:'ann pb'},h('h2',{text:'Annexe : liste jour par jour des jours de crise'}));
+    ann.append(tbl(['Date','Côté','Int.','Durée','Prises','Symptômes','Notes'],r.list.map(function(x){
+      var a=x.a,e=x.e;
+      var meds=S.meds.filter(function(m){return a.doses[m.id]}).map(function(m){return m.name+' ×'+a.doses[m.id]}).join(', ');
+      var sym=e.symptoms.map(function(id){return symName[id]}).filter(Boolean).join(', ');
+      var nt=(e.notes||'').replace(/\s+/g,' ').trim();if(nt.length>140)nt=nt.slice(0,140)+'…';
+      return [fmtShort(x.k),(a.side?SIDES[a.side]:'—')+(a.n>1?' ('+a.n+' crises)':''),a.intensity?String(a.intensity):'—',a.duration?fmtH(a.duration):'—',meds||'—',sym||'—',nt||'—'];
+    }),[2,3]));
+    root.append(ann);
+  }
+  root.append(h('p',{class:'foot',text:'Outil de suivi personnel, ne remplace pas un avis médical.'}));
+  return root;
+}
+
+function reportDocHTML(node){
+  return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Journal des migraines, rapport</title><style>body{margin:0;padding:12px;background:#eef0f3}@page{size:A4;margin:12mm}@media print{body{padding:0;background:#fff}}'+REP_CSS+'</style></head><body>'+node.outerHTML+'</body></html>';
+}
+function renderReportPage(){
+  var ctl=$('#rpCtl'),body=$('#rpBody'),today=todayStr();
+  ctl.textContent='';body.textContent='';
+  var keys=Object.keys(S.days).sort();
+  var earliest=(keys[0]&&keys[0]<=today)?keys[0]:monthsBack(3);
+  var set=function(f){rep.from=f;rep.to=today;renderReportPage()};
+  var pre=[['1 mois',monthsBack(1)],['3 mois',monthsBack(3)],['6 mois',monthsBack(6)],['12 mois',monthsBack(12)],['Tout',earliest]];
+  ctl.append(h('section',{class:'card'},
+    h('h2',{text:'Période du rapport'}),
+    h('div',{class:'chips'},pre.map(function(x){
+      return h('button',{type:'button',class:'chip','aria-pressed':String(rep.from===x[1]&&rep.to===today),onclick:function(){set(x[1])}},x[0]);
+    })),
+    h('div',{class:'dates'},
+      h('label',null,h('span',{text:'Du'}),h('input',{type:'date',value:rep.from,'aria-label':'Début de la période',onchange:function(ev){if(DATE_RE.test(ev.target.value)){rep.from=ev.target.value;renderReportPage()}}})),
+      h('label',null,h('span',{text:'Au'}),h('input',{type:'date',value:rep.to,'aria-label':'Fin de la période',onchange:function(ev){if(DATE_RE.test(ev.target.value)){rep.to=ev.target.value;renderReportPage()}}}))),
+    h('div',{class:'rp-actions'},
+      h('button',{type:'button',class:'row-switch',role:'switch','aria-checked':String(rep.annex),onclick:function(){rep.annex=!rep.annex;renderReportPage()}},
+        h('span',{text:'Liste jour par jour en annexe'}),h('span',{class:'sw'}))),
+    h('div',{class:'rp-actions'},
+      h('button',{type:'button',class:'btn primary block',onclick:printReport},'Imprimer ou enregistrer en PDF'),
+      h('button',{type:'button',class:'btn block',onclick:exportReport},'Exporter en fichier HTML'),
+      h('p',{class:'hint',style:'margin:0',text:'Dans la fenêtre d\'impression de Chrome, choisissez « Enregistrer au format PDF ». Le fichier HTML peut s\'ouvrir et s\'imprimer depuis un ordinateur.'}))));
+  if(rep.from>rep.to){body.append(h('div',{class:'alert',text:'La date de début doit être avant la date de fin.'}));return}
+  body.append(buildReport());
+}
+function printReport(){
+  if(rep.from>rep.to){toast('Corrigez la période avant d\'imprimer');return}
+  var old=document.title;
+  document.title='Rapport migraines '+rep.from+' au '+rep.to;
+  var back=function(){document.title=old;window.removeEventListener('afterprint',back)};
+  window.addEventListener('afterprint',back);
+  try{window.print()}catch(e){back();toast('Impression indisponible ici : utilisez le fichier HTML')}
+}
+function exportReport(){
+  if(rep.from>rep.to){toast('Corrigez la période avant d\'exporter');return}
+  deliver('rapport-migraines-'+rep.from+'_'+rep.to+'.html','text/html',reportDocHTML(buildReport()),true);
+}
+function openReport(){
+  if(!rep.from){rep.from=monthsBack(3);rep.to=todayStr()}
+  renderReportPage();
+  $('#report').classList.add('open');
+  document.body.classList.add('lock');
+  $('#report').scrollTop=0;
+  openLayer(function(){$('#report').classList.remove('open');document.body.classList.remove('lock')});
+}
+$('#btnReport').addEventListener('click',openReport);
+$('#rpBack').addEventListener('click',closeLayerUI);
+
 /* ---------- icône et manifeste générés au chargement ---------- */
 function makeIcon(size){
   var c=document.createElement('canvas');c.width=c.height=size;
@@ -1145,6 +1472,7 @@ function setupInstall(){
 }
 
 /* ---------- démarrage ---------- */
+document.head.append(h('style',{text:REP_CSS}));
 S=load();
 applyTheme();
 renderAll();
@@ -1154,7 +1482,7 @@ try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}
 // recharge l'affichage au retour dans l'application (changement de jour)
 document.addEventListener('visibilitychange',function(){if(!document.hidden&&!sh)renderAll()});
 // accès aux fonctions pour les tests
-window.__journal={get S(){return S},normalize:normalize,buildCSV:buildCSV,cycleInfo:cycleInfo};
+window.__journal={get S(){return S},normalize:normalize,buildCSV:buildCSV,cycleInfo:cycleInfo,reportData:reportData,monthsBack:monthsBack};
 })();
 </script>
 </body>
