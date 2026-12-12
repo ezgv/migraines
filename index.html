@@ -1169,6 +1169,7 @@ var REP_CSS=[
 '.rp th,.rp td{text-align:left;padding:4px 6px;border-bottom:1px solid #e3e6ea;vertical-align:top}',
 '.rp th{color:#5b6572;font-weight:600;font-size:12px}',
 '.rp .n{text-align:right;white-space:nowrap}',
+'.rp .sm{font-size:11px;color:#5b6572}',
 '.rp tr{break-inside:avoid}',
 '.rp .ann table{font-size:12px}',
 '.rp .stack{display:flex;height:12px;border-radius:3px;overflow:hidden;gap:2px;margin-top:4px}',
@@ -1180,8 +1181,7 @@ var REP_CSS=[
 '.rp .foot{margin-top:18px;padding-top:8px;border-top:1px solid #d9dde3;font-size:12px;color:#5b6572}',
 '.rp .pb{break-before:page}',
 '@media (max-width:560px){.rp th,.rp td{padding:4px 3px;font-size:12px}.rp th{font-size:11px}}',
-'@media (min-width:640px){.rp .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}',
-'@media print{.rp{box-shadow:none;border-radius:0;padding:0;max-width:none}.rp .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.rp .tblw{overflow:visible}}'
+'@media print{.rp{box-shadow:none;border-radius:0;padding:0;max-width:none}.rp .tblw{overflow:visible}}'
 ].join('\n');
 var rep={from:'',to:'',annex:true};
 
@@ -1199,24 +1199,26 @@ function reportData(from,to){
   var today=todayStr(),end=to>today?today:to;
   var fn=dnum(from),en=dnum(end);
   var r={from:from,to:to,end:end,N:Math.max(0,en-fn+1),crisisDays:0,nCris:0,hours:0,intSum:0,intN:0,peak:0,treatDays:0,doses:0,
-    months:[],perMed:{},sides:{L:0,R:0,B:0},sym:{},pro:{},eps:[],list:[],fondApplicable:0,fondSkips:[],fondVersions:[],cls:{},cyc:null};
+    months:[],perMed:{},sides:{L:0,R:0,B:0},sym:{},min:null,pro:{},eps:[],list:[],fondApplicable:0,fondSkips:[],fondVersions:[],cls:{},cyc:null};
   if(r.N<=0)return r;
   var mo={},y=+from.slice(0,4),m=+from.slice(5,7)-1,ey=+end.slice(0,4),em=+end.slice(5,7)-1;
   while(y<ey||(y===ey&&m<=em)){
     var mk=y+'-'+pad(m+1);
-    mo[mk]={key:mk,days:0,intSum:0,intN:0,hours:0,doses:0,cls:{triptan:0,ains:0,opio:0}};
+    mo[mk]={key:mk,days:0,intSum:0,intN:0,min:null,max:null,hours:0,doses:0,cls:{triptan:0,ains:0,opio:0}};
     r.months.push(mo[mk]);
     m++;if(m>11){m=0;y++}
   }
   var crisisKeys=[];
   Object.keys(S.days).filter(function(k){return k>=from&&k<=end}).sort().forEach(function(k){
     var e=S.days[k];
-    e.symptoms.forEach(function(id){r.sym[id]=(r.sym[id]||0)+1});
     if(!isCrisis(e))return;
+    e.symptoms.forEach(function(id){r.sym[id]=(r.sym[id]||0)+1});
     var a=agg(e),M=mo[k.slice(0,7)];
     crisisKeys.push(k);r.list.push({k:k,e:e,a:a});
     r.crisisDays++;M.days++;r.nCris+=Math.max(1,a.n);
-    if(a.intensity>0){r.intSum+=a.intensity;r.intN++;M.intSum+=a.intensity;M.intN++;if(a.intensity>r.peak)r.peak=a.intensity}
+    if(a.intensity>0){r.intSum+=a.intensity;r.intN++;M.intSum+=a.intensity;M.intN++;if(a.intensity>r.peak)r.peak=a.intensity;
+      M.min=M.min==null?a.intensity:Math.min(M.min,a.intensity);M.max=M.max==null?a.intensity:Math.max(M.max,a.intensity);
+      r.min=r.min==null?a.intensity:Math.min(r.min,a.intensity)}
     if(a.duration){r.hours+=a.duration;M.hours+=a.duration}
     if(a.side)r.sides[a.side]++;
     if(a.total>0){
@@ -1293,18 +1295,18 @@ function buildReport(){
   var longEp=r.eps.filter(function(x){return x.days>2}).length;
   var tiles=h('div',{class:'tiles'},
     tl(String(r.crisisDays),'jours de crise sur '+r.N+' ('+Math.round(100*r.crisisDays/r.N)+' %)'),
+    tl(String(r.nCris),r.nCris>r.crisisDays?'crises au total (plusieurs certains jours)':'crises au total'),
     tl(String(r.eps.length),r.eps.length>1?'épisodes'+(longEp?', dont '+longEp+' de plus de 2 jours':''):'épisode'),
     tl(r.hours>0?fmtH(r.hours):'—','de douleur notées'),
-    r.intN>0?tl(fmtNum(r.intSum/r.intN)+' / 10','intensité moyenne, pic '+r.peak+' / 10'+(r.intN<r.crisisDays?' ('+r.intN+' jours renseignés)':'')):tl('—','intensité non renseignée'),
-    tl(String(r.doses),'prises de crise, sur '+r.treatDays+(r.treatDays>1?' jours':' jour')));
-  if(r.nCris>r.crisisDays)tiles.append(tl(String(r.nCris),'crises au total (plusieurs certains jours)'));
+    tl(String(r.doses),'prises de crise, sur '+r.treatDays+(r.treatDays>1?' jours':' jour')),
+    r.intN>0?tl(fmtNum(r.intSum/r.intN)+' / 10','intensité moyenne, pic '+r.peak+' / 10'+(r.intN<r.crisisDays?' ('+r.intN+' jours renseignés)':'')):tl('—','intensité non renseignée'));
   root.append(tiles);
 
   root.append(h('h2',{text:'Mois par mois'}));
-  var mrows=r.months.map(function(M){return [monthShort(M.key),String(M.days),M.intN?fmtNum(M.intSum/M.intN):'—',M.hours>0?fmtH(M.hours):'—',String(M.doses)]});
-  mrows.push(['Total',String(r.crisisDays),r.intN?fmtNum(r.intSum/r.intN):'—',r.hours>0?fmtH(r.hours):'—',String(r.doses)]);
-  root.append(tbl(['Mois','Jours','Int. moy.','Douleur','Prises'],mrows,[1,2,3,4]));
-  root.append(h('p',{class:'note',text:'Jours : jours de crise. Int. moy. : intensité moyenne sur 10. Prises : prises de médicaments de crise.'}));
+  var mrows=r.months.map(function(M){return [monthShort(M.key),String(M.days),M.intN?fmtNum(M.intSum/M.intN):'—',M.min==null?'—':String(M.min),M.max==null?'—':String(M.max),M.hours>0?fmtH(M.hours):'—',String(M.doses)]});
+  mrows.push(['Total',String(r.crisisDays),r.intN?fmtNum(r.intSum/r.intN):'—',r.min==null?'—':String(r.min),r.peak?String(r.peak):'—',r.hours>0?fmtH(r.hours):'—',String(r.doses)]);
+  root.append(tbl(['Mois','Jours','Moy.','Min','Max','Douleur','Prises'],mrows,[1,2,3,4,5,6]));
+  root.append(h('p',{class:'note',text:'Jours : jours de crise. Moy., Min, Max : intensité moyenne, minimale et maximale sur 10 (maximum noté chaque jour de crise). Prises : prises de médicaments de crise.'}));
 
   if(r.eps.length){
     root.append(h('h2',{text:'Épisodes'}));
@@ -1327,9 +1329,9 @@ function buildReport(){
   var medIds=S.meds.filter(function(m){return r.perMed[m.id]});
   if(medIds.length){
     root.append(h('h2',{text:'Prises par médicament'}));
-    root.append(tbl(['Médicament','Type','Prises','Jours','Aux 1ers signes','Après attente'],medIds.map(function(m){
-      var x=r.perMed[m.id];return [m.name,CLS_LABEL[m.cls||''],String(x.doses),String(x.days),String(x.early),String(x.late)];
-    }),[2,3,4,5]));
+    root.append(tbl(['Médicament et type','Prises','Jours',['Aux 1ers',h('br'),'signes'],['Après',h('br'),'attente']],medIds.map(function(m){
+      var x=r.perMed[m.id];return [[m.name,h('br'),h('span',{class:'sm',text:CLS_LABEL[m.cls||'']})],String(x.doses),String(x.days),String(x.early),String(x.late)];
+    }),[1,2,3,4]));
     root.append(h('p',{class:'note',text:'Moment de prise : première prise du médicament dans la crise, quand il est renseigné.'}));
   }
 
@@ -1341,10 +1343,10 @@ function buildReport(){
     root.append(h('div',{class:'leg'},seg.map(function(x){return h('span',null,h('i',{style:'background:'+x[2]}),x[0]+' '+x[1]+(x[1]>1?' jours':' jour'))})));
   }else root.append(h('p',{text:'Aucune crise sur la période.'}));
   var symName={};S.symptoms.forEach(function(x){symName[x.id]=x.name});
-  var sy=topList(r.sym,function(id){return symName[id]},8);
+  var sy=topList(r.sym,function(id){return symName[id]},40);
   if(sy.length){
-    root.append(h('p',{class:'sub',style:'margin-top:10px',text:'Symptômes associés les plus fréquents (jours où ils sont notés)'}));
-    root.append(h('div',{class:'tags'},sy.map(function(x){return h('span',{text:x.name+' '+x.n+' j'})})));
+    root.append(h('p',{class:'sub',style:'margin-top:10px',text:'Symptômes associés, sur '+r.crisisDays+(r.crisisDays>1?' jours de crise':' jour de crise')+' (nombre de jours et part des jours de crise)'}));
+    root.append(h('div',{class:'tags'},sy.map(function(x){return h('span',{text:x.name+' '+x.n+' j ('+Math.round(100*x.n/r.crisisDays)+' %)'})})));
   }
   var pr=topList(r.pro,function(k){return r.pro[k].name},6);
   if(pr.length){
@@ -1382,13 +1384,16 @@ function buildReport(){
 
   if(rep.annex&&r.list.length){
     var ann=h('div',{class:'ann pb'},h('h2',{text:'Annexe : liste jour par jour des jours de crise'}));
-    ann.append(tbl(['Date','Côté','Int.','Durée','Prises','Symptômes','Notes'],r.list.map(function(x){
+    ann.append(tbl(['Date','Crise','Prises','Symptômes, notes'],r.list.map(function(x){
       var a=x.a,e=x.e;
       var meds=S.meds.filter(function(m){return a.doses[m.id]}).map(function(m){return m.name+' ×'+a.doses[m.id]}).join(', ');
       var sym=e.symptoms.map(function(id){return symName[id]}).filter(Boolean).join(', ');
       var nt=(e.notes||'').replace(/\s+/g,' ').trim();if(nt.length>140)nt=nt.slice(0,140)+'…';
-      return [fmtShort(x.k),(a.side?SIDES[a.side]:'—')+(a.n>1?' ('+a.n+' crises)':''),a.intensity?String(a.intensity):'—',a.duration?fmtH(a.duration):'—',meds||'—',sym||'—',nt||'—'];
-    }),[2,3]));
+      var bits=[a.side?SIDES[a.side]:'côté non précisé',a.intensity?a.intensity+' / 10':'intensité —',a.duration?fmtH(a.duration):'durée —'];
+      if(a.n>1)bits.push(a.n+' crises');
+      var last=[sym||'—'];if(nt)last.push(h('br'),h('span',{class:'sm',text:nt}));
+      return [x.k.slice(8)+'/'+x.k.slice(5,7)+'/'+x.k.slice(2,4),bits.join(' · '),meds||'—',last];
+    }),[]));
     root.append(ann);
   }
   root.append(h('p',{class:'foot',text:'Outil de suivi personnel, ne remplace pas un avis médical.'}));
